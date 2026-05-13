@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Rimba Misteri - Game Petualangan</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            background: linear-gradient(to bottom, #87CEEB, #E0F6FF);
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            max-width: 100%;
+            max-height: 100vh;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.7);
+        }
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            pointer-events: auto;
+            margin-bottom: 20px;
+        }
+        .btn {
+            background: rgba(255, 255, 255, 0.3);
+            backdrop-filter: blur(5px);
+            border: 2px solid white;
+            border-radius: 50%;
+            width: 80px;
+            height: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 32px;
+            user-select: none;
+            cursor: pointer;
+        }
+        .btn:active {
+            background: rgba(255, 255, 255, 0.6);
+            transform: scale(0.9);
+        }
+        #menu-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.7);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+            text-align: center;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu-overlay">
+        <h1 class="text-4xl font-bold mb-2">RIMBA MISTERI</h1>
+        <h2 id="difficulty-tag" class="text-xl text-green-400 mb-4 font-mono">MODE SANTAI</h2>
+        <p class="mb-6 px-8">Kumpulkan koin dan capai bendera merah!<br>Kontrol sekarang lebih ringan dan mudah.</p>
+        <button id="start-btn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-10 rounded-full text-xl transition-all shadow-lg">
+            MULAI BERMAIN
+        </button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="flex justify-between items-start">
+            <div class="bg-black/30 p-2 rounded-lg">Koin: <span id="score-val" class="text-yellow-400">0</span></div>
+            <div class="bg-black/30 p-2 rounded-lg">Level: <span id="level-val" class="text-green-400">1</span></div>
+        </div>
+
+        <div class="controls md:hidden">
+            <div class="flex gap-6">
+                <div class="btn" id="btn-left">⬅️</div>
+                <div class="btn" id="btn-right">➡️</div>
+            </div>
+            <div class="btn" id="btn-jump">🚀</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score-val');
+        const levelEl = document.getElementById('level-val');
+        const startBtn = document.getElementById('start-btn');
+        const menuOverlay = document.getElementById('menu-overlay');
+        const diffTag = document.getElementById('difficulty-tag');
+
+        // State Permainan
+        let gameActive = false;
+        let score = 0;
+        let currentLevel = 1;
+        let frame = 0;
+
+        // Properti Pemain (Dibuat lebih responsif)
+        const player = {
+            x: 50,
+            y: 300,
+            width: 40,
+            height: 60,
+            speed: 6, // Lebih cepat sedikit
+            velX: 0,
+            velY: 0,
+            jumping: false,
+            grounded: false,
+            color: '#3498db' // Warna biru yang lebih tenang
+        };
+
+        const keys = {};
+        const touch = { left: false, right: false, jump: false };
+
+        let platforms = [];
+        let coins = [];
+        let hazards = [];
+        let goal = { x: 0, y: 0, width: 40, height: 60 };
+
+        function initLevel(lv) {
+            platforms = [];
+            coins = [];
+            hazards = [];
+
+            // Panjang level tetap menantang tapi tidak berlebihan
+            let levelWidth = 1500 + (lv * 200);
+            
+            // Tanah Dasar yang lebih panjang (Area aman awal)
+            platforms.push({ x: 0, y: 500, width: 800, height: 100 });
+
+            // Membuat Platform secara otomatis
+            for (let i = 1; i < 8 + lv; i++) {
+                // Jarak antar platform dibuat lebih konsisten dan mudah dilompati
+                let px = 350 * i + (Math.random() * 50);
+                let py = 420 - (Math.random() * 150);
+                let pw = 180; // Selalu cukup lebar untuk mendarat
+
+                // Platform bergerak hanya muncul lebih lambat
+                let isMoving = lv >= 4 && Math.random() > 0.6;
+                
+                platforms.push({ 
+                    x: px, 
+                    y: py, 
+                    width: pw, 
+                    height: 25,
+                    moving: isMoving,
+                    originX: px,
+                    range: 80,
+                    speed: 0.015
+                });
+
+                // Lebih banyak koin agar pemain senang
+                coins.push({ x: px + (pw/2) - 10, y: py - 40, collected: false });
+
+                // Rintangan lebih sedikit
+                if (lv >= 3 && Math.random() > 0.75) {
+                    hazards.push({ 
+                        x: px + 20, 
+                        y: py - 15, 
+                        width: 25, 
+                        height: 15 
+                    });
+                }
+            }
+
+            // Duri di bawah dikurangi jumlahnya
+            for (let j = 0; j < 3 + Math.floor(lv/2); j++) {
+                hazards.push({
+                    x: 1000 + (j * 600),
+                    y: 505,
+                    width: 50,
+                    height: 25
+                });
+            }
+
+            goal = { x: levelWidth - 120, y: 250, width: 40, height: 60 };
+            
+            player.x = 50;
+            player.y = 300;
+            player.velX = 0;
+            player.velY = 0;
+            
+            levelEl.innerText = lv;
+        }
+
+        let cameraX = 0;
+
+        function update() {
+            if (!gameActive) return;
+
+            // Update Platform Bergerak
+            platforms.forEach(p => {
+                if (p.moving) {
+                    p.x = p.originX + Math.sin(frame * p.speed) * p.range;
+                }
+            });
+
+            // Input
+            if (keys[39] || keys[68] || touch.right) {
+                if (player.velX < player.speed) player.velX += 0.8;
+            } else if (keys[37] || keys[65] || touch.left) {
+                if (player.velX > -player.speed) player.velX -= 0.8;
+            } else {
+                player.velX *= 0.85;
+            }
+
+            // Lompatan lebih tinggi dan gravitasi lebih rendah (Mempermudah kontrol)
+            if ((keys[38] || keys[87] || keys[32] || touch.jump) && !player.jumping && player.grounded) {
+                player.jumping = true;
+                player.grounded = false;
+                player.velY = -17; // Lompatan lebih bertenaga
+            }
+
+            player.velY += 0.7; // Gravitasi lebih rendah (aslinya 0.8)
+            player.grounded = false;
+
+            player.x += player.velX;
+            player.y += player.velY;
+
+            // Tabrakan Platform
+            for (let p of platforms) {
+                if (player.x < p.x + p.width &&
+                    player.x + player.width > p.x &&
+                    player.y < p.y + p.height &&
+                    player.y + player.height > p.y) {
+                    
+                    if (player.velY > 0 && player.y + player.height - player.velY <= p.y) {
+                        player.grounded = true;
+                        player.jumping = false;
+                        player.y = p.y - player.height;
+                        player.velY = 0;
+                        if (p.moving) {
+                           player.x += Math.cos(frame * p.speed) * p.range * p.speed; 
+                        }
+                    } 
+                    else if (player.velY < 0 && player.y - player.velY >= p.y + p.height) {
+                        player.y = p.y + p.height;
+                        player.velY = 0;
+                    }
+                }
+            }
+
+            // Koin
+            coins.forEach(c => {
+                if (!c.collected && 
+                    player.x < c.x + 25 && player.x + player.width > c.x &&
+                    player.y < c.y + 25 && player.y + player.height > c.y) {
+                    c.collected = true;
+                    score += 10;
+                    scoreEl.innerText = score;
+                }
+            });
+
+            // Bahaya
+            hazards.forEach(h => {
+                if (player.x < h.x + h.width && player.x + player.width > h.x &&
+                    player.y < h.y + h.height && player.y + player.height > h.y) {
+                    gameOver("Oops! Hati-hati dengan duri.");
+                }
+            });
+
+            // Finish
+            if (player.x < goal.x + goal.width && player.x + player.width > goal.x &&
+                player.y < goal.y + goal.height && player.y + player.height > goal.y) {
+                nextLevel();
+            }
+
+            // Jatuh
+            if (player.y > canvas.height + 100) {
+                gameOver("Hati-hati, kamu terjatuh!");
+            }
+
+            cameraX = player.x - canvas.width / 2 + player.width / 2;
+            if (cameraX < 0) cameraX = 0;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            ctx.save();
+            ctx.translate(-cameraX, 0);
+
+            // Awan (Background sederhana)
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            for(let i=0; i<10; i++) {
+                ctx.beginPath();
+                ctx.arc(i * 600 - (cameraX * 0.1), 100 + (i % 2 * 50), 60, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Platforms
+            platforms.forEach(p => {
+                ctx.fillStyle = p.moving ? '#7f8c8d' : '#8d6e63';
+                ctx.fillRect(p.x, p.y, p.width, p.height);
+                ctx.fillStyle = p.moving ? '#f1c40f' : '#4caf50';
+                ctx.fillRect(p.x, p.y, p.width, 8);
+            });
+
+            // Hazards
+            ctx.fillStyle = '#e74c3c';
+            hazards.forEach(h => {
+                ctx.beginPath();
+                ctx.moveTo(h.x, h.y + h.height);
+                ctx.lineTo(h.x + h.width/2, h.y);
+                ctx.lineTo(h.x + h.width, h.y + h.height);
+                ctx.fill();
+            });
+
+            // Coins
+            ctx.fillStyle = '#f1c40f';
+            coins.forEach(c => {
+                if (!c.collected) {
+                    ctx.beginPath();
+                    let bounce = Math.sin(frame * 0.1) * 5;
+                    ctx.arc(c.x + 10, c.y + 10 + bounce, 12, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            });
+
+            // Finish Flag
+            ctx.fillStyle = '#333';
+            ctx.fillRect(goal.x, goal.y - 40, 6, goal.height + 40); 
+            ctx.fillStyle = '#f39c12'; // Bendera kuning lebih cerah
+            ctx.beginPath();
+            ctx.moveTo(goal.x + 6, goal.y - 40);
+            ctx.lineTo(goal.x + 50, goal.y - 15);
+            ctx.lineTo(goal.x + 6, goal.y + 10);
+            ctx.fill();
+
+            // Player
+            ctx.fillStyle = player.color;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = 'rgba(0,0,0,0.2)';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.shadowBlur = 0;
+            // Mata
+            ctx.fillStyle = 'white';
+            ctx.fillRect(player.x + (player.velX >= 0 ? 25 : 5), player.y + 10, 10, 10);
+            ctx.fillStyle = 'black';
+            ctx.fillRect(player.x + (player.velX >= 0 ? 30 : 5), player.y + 13, 4, 4);
+
+            ctx.restore();
+
+            frame++;
+            if (gameActive) requestAnimationFrame(gameLoop);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+        }
+
+        function gameOver(msg) {
+            gameActive = false;
+            menuOverlay.style.display = 'flex';
+            menuOverlay.querySelector('h1').innerText = "COBA LAGI";
+            diffTag.innerText = "SEMANGAT!";
+            menuOverlay.querySelector('p').innerText = msg + "\nSkor: " + score;
+            startBtn.innerText = "MULAI LAGI";
+        }
+
+        function nextLevel() {
+            currentLevel++;
+            score += 100;
+            scoreEl.innerText = score;
+            initLevel(currentLevel);
+            
+            gameActive = false;
+            menuOverlay.style.display = 'flex';
+            menuOverlay.querySelector('h1').innerText = "HEBAT!";
+            diffTag.innerText = "LEVEL SELESAI";
+            menuOverlay.querySelector('p').innerText = "Siap untuk petualangan berikutnya?";
+            startBtn.innerText = "LANJUTKAN";
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (gameActive) draw();
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        window.addEventListener('keydown', e => keys[e.keyCode] = true);
+        window.addEventListener('keyup', e => keys[e.keyCode] = false);
+
+        const setupTouch = (id, key) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); touch[key] = true; });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); touch[key] = false; });
+        };
+
+        setupTouch('btn-left', 'left');
+        setupTouch('btn-right', 'right');
+        setupTouch('btn-jump', 'jump');
+
+        startBtn.addEventListener('click', () => {
+            menuOverlay.style.display = 'none';
+            if (startBtn.innerText === "MULAI BERMAIN") {
+                score = 0;
+                currentLevel = 1;
+            }
+            scoreEl.innerText = score;
+            initLevel(currentLevel);
+            gameActive = true;
+            gameLoop();
+        });
+
+    </script>
+</body>
+</html>
